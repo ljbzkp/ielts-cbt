@@ -119,6 +119,7 @@ input.fill:focus,textarea.wtext:focus{outline:none;border-color:var(--accent)}
 <script>
 const EXAMS = JSON.parse(document.getElementById('examData').textContent || '{}');
 const TESTS = JSON.parse(document.getElementById('testsData').textContent || '[]');
+const PLAN = JSON.parse(document.getElementById('planData').textContent || '{}');
 const S = { view: 'home', examId: null, sec: 'listening' };
 
 function $(id){ return document.getElementById(id); }
@@ -189,18 +190,21 @@ function isLocked(sec){
 }
 
 function goHome(){ S.view='home'; S.examId=null; $('main').scrollTop = 0; render(); }
+function goPlan(){ S.view='plan'; $('main').scrollTop = 0; render(); }
 function enterExam(id){ S.view='exam'; S.examId=id; S.sec='listening'; $('main').scrollTop = 0; render(); }
 
 function render(){
   const isExam = S.view === 'exam';
-  $('btnHome').classList.toggle('hide', !isExam);
+  const isPlan = S.view === 'plan';
+  $('btnHome').classList.toggle('hide', !(isExam || isPlan));
   $('secTabs').classList.toggle('hide', !isExam);
   const t = isExam ? testById(S.examId) : null;
-  $('ttl').textContent = isExam ? (t ? t.title : S.examId) : '雅思机考模拟系统';
+  $('ttl').textContent = isExam ? (t ? t.title : S.examId) : (isPlan ? '📅 每日规划' : '雅思机考模拟系统');
   document.querySelectorAll('#secTabs button').forEach(b => b.classList.toggle('on', isExam && b.dataset.sec === S.sec));
   const ex = isExam ? EXAMS[S.examId] : null;
   const hasData = !!ex;
   ['timerWrap','btnSubmit','btnReset'].forEach(id => $(id).classList.toggle('hide', !isExam || !hasData));
+  if (isPlan){ renderPlan(); return; }
   if (!isExam){ renderHome(); return; }
   if (!ex){ $('main').innerHTML = placeholderHTML(t); return; }
   renderExam();
@@ -221,6 +225,90 @@ function renderHome(){
     });
     h += '</div></section>';
   });
+  $('main').innerHTML = h;
+}
+
+const PLAN_LS = 'ielts-plan-v1';
+function planStore(){ return LS.get(PLAN_LS, { checks:{}, notes:{}, mocks:{} }); }
+function planSave(d){ LS.set(PLAN_LS, d); }
+function planAddDays(dateStr, n){
+  if(!dateStr) return '';
+  const d = new Date(dateStr + 'T00:00:00');
+  if(isNaN(d)) return '';
+  d.setDate(d.getDate() + n);
+  const y = d.getFullYear(), m = String(d.getMonth()+1).padStart(2,'0'), day = String(d.getDate()).padStart(2,'0');
+  return `${y}-${m}-${day}`;
+}
+function planMockTotal(vals){
+  const nums = vals.map(Number).filter(x => !isNaN(x));
+  if(nums.length < 2) return '';
+  const avg = nums.reduce((a,b)=>a+b,0)/nums.length;
+  return (Math.round(avg*2)/2).toFixed(1);
+}
+
+function renderPlan(){
+  const pd = planStore();
+  const start = PLAN.start || '';
+  let h = '<div class="plan-wrap">';
+
+  h += '<div class="plan-ms"><h2 class="plan-h">一、使用说明与待办</h2>';
+  h += '<p>起始日：D1 = 2026-12-14；考试日期确定后填进打卡表「日期」列，其余各天按 D1 顺延倒推。</p>';
+  h += '<p>每天 21:00 打卡：报当天完成情况与错因，根据结果给次日重心。</p>';
+  h += '<p>每 3 天 / 每次模考把四项分数发出来做一次校准。</p>';
+  h += '<p><b>待办：</b>①尽快报名确定考试日期 → 填进打卡表「日期」列　②每天 21:00 打卡（记录 + 给明日重心）　③每 3 天 / 每次模考把四项分数发出来。</p></div>';
+
+  h += '<h2 class="plan-h">二、21 天阶段路线（里程碑）</h2><div class="plan-ms">';
+  (PLAN.milestones || []).forEach(ms => {
+    h += `<p><b>${esc(ms[0])}</b>：${esc(ms[1])}</p>`;
+  });
+  h += '</div>';
+
+  h += '<h2 class="plan-h">三、21 天打卡表</h2>';
+  h += '<table class="plant"><thead><tr><th>天数</th><th>日期</th><th>阶段</th><th class="ptc">听力</th><th class="ptc">阅读</th><th class="ptc">写作</th><th class="ptc">口语</th><th>今日错因</th><th>备注</th></tr></thead><tbody>';
+  (PLAN.days || []).forEach(day => {
+    const date = planAddDays(start, day.d - 1);
+    const ck = pd.checks[day.d] || {};
+    const nt = pd.notes[day.d] || {};
+    const cb = sec => `<input type="checkbox" data-pc="${day.d}:${sec}" ${ck[sec]?'checked':''}>`;
+    h += `<tr>
+      <td class="ptc">D${day.d}</td>
+      <td>${esc(date)}</td>
+      <td>${esc(day.stage)}</td>
+      <td class="ptc">${cb('L')}</td>
+      <td class="ptc">${cb('R')}</td>
+      <td class="ptc">${cb('W')}</td>
+      <td class="ptc">${cb('S')}</td>
+      <td><input class="fill" data-pn="${day.d}:reason" value="${escAttr(nt.reason||'')}" placeholder="错因" style="padding:5px 7px"></td>
+      <td><input class="fill" data-pn="${day.d}:note" value="${escAttr(nt.note||'')}" placeholder="备注" style="padding:5px 7px"></td>
+    </tr>`;
+  });
+  h += '</tbody></table>';
+
+  h += '<h2 class="plan-h">四、模考记录</h2>';
+  h += '<p class="pdim">总分按雅思 0.5 档四舍五入自动计算（至少填两科才显示）；目标分默认 6.5，如改为 7.5 自行调整预期即可。</p>';
+  h += '<table class="plant"><thead><tr><th>日期</th><th>安排</th><th class="ptc">听力</th><th class="ptc">阅读</th><th class="ptc">写作</th><th class="ptc">口语</th><th class="ptc">总分</th><th>复盘重点（哪科哪类题）</th></tr></thead><tbody>';
+  (PLAN.mocks || []).forEach((m, idx) => {
+    const mk = pd.mocks[idx] || {};
+    const total = planMockTotal([mk.L, mk.R, mk.W, mk.S]);
+    const num = f => `<input class="fill ptc" data-pm="${idx}:${f}" value="${escAttr(mk[f]!=null?mk[f]:'')}" placeholder="—" style="padding:5px 6px;text-align:center">`;
+    h += `<tr>
+      <td>${esc(m.date||'')}</td>
+      <td>${esc(m.note||'')}</td>
+      <td class="ptc">${num('L')}</td>
+      <td class="ptc">${num('R')}</td>
+      <td class="ptc">${num('W')}</td>
+      <td class="ptc">${num('S')}</td>
+      <td class="ptc"><b data-total="${idx}">${esc(total)}</b></td>
+      <td><input class="fill" data-pm="${idx}:reason" value="${escAttr(mk.reason||'')}" placeholder="复盘重点" style="padding:5px 7px"></td>
+    </tr>`;
+  });
+  h += '</tbody></table>';
+
+  h += '<h2 class="plan-h">五、错题本模板</h2><div class="plan-ms">';
+  h += '<p>列结构：日期 | 科目 | 题号 | 我的答案 | 正确答案 | 错因 | 正确方法一句话 | 重做✓</p>';
+  h += '<p>规则：错因只写一类——方法错（定位错 / 逻辑错 / 同义替换没看出来）还是能力错（词汇 / 长难句）；能力错才回去补语法词汇。D15 起只做错题本，不刷新题。</p>';
+  h += '</div></div>';
+
   $('main').innerHTML = h;
 }
 
@@ -353,6 +441,17 @@ function toggleMark(k, btn){
 const mainEl = $('main');
 mainEl.addEventListener('input', e => {
   const t = e.target;
+  if (t.dataset.pn){
+    const [day, field] = t.dataset.pn.split(':');
+    const d = planStore(); d.notes[day] = d.notes[day] || {}; d.notes[day][field] = t.value; planSave(d); return;
+  }
+  if (t.dataset.pm){
+    const [idx, field] = t.dataset.pm.split(':');
+    const d = planStore(); d.mocks[idx] = d.mocks[idx] || {}; d.mocks[idx][field] = t.value; planSave(d);
+    const mk = d.mocks[idx]; const total = planMockTotal([mk.L,mk.R,mk.W,mk.S]);
+    const cell = mainEl.querySelector(`[data-total="${idx}"]`); if(cell) cell.textContent = total;
+    return;
+  }
   if (t.classList.contains('fill')) setAns(t.dataset.k, t.value);
   if (t.classList.contains('wtext')){
     setAns(t.dataset.k, t.value);
@@ -368,6 +467,10 @@ mainEl.addEventListener('input', e => {
 });
 mainEl.addEventListener('change', e => {
   const t = e.target;
+  if (t.dataset.pc){
+    const [day, sec] = t.dataset.pc.split(':');
+    const d = planStore(); d.checks[day] = d.checks[day] || {}; d.checks[day][sec] = t.checked; planSave(d); return;
+  }
   if (t.type === 'radio'){
     setAns(t.dataset.k, Number(t.dataset.i));
     const box = t.closest('.options');
@@ -409,6 +512,7 @@ mainEl.addEventListener('click', e => {
 });
 
 $('btnHome').addEventListener('click', goHome);
+$('btnPlan').addEventListener('click', goPlan);
 $('secTabs').addEventListener('click', e => {
   const b = e.target.closest('button[data-sec]'); if (!b) return;
   S.sec = b.dataset.sec; $('main').scrollTop = 0; render();
@@ -470,6 +574,7 @@ function refreshClock(){
 }
 setInterval(refreshClock, 500);
 window.goHome = goHome;
+window.goPlan = goPlan;
 render();
 </script>
 </body>

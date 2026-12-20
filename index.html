@@ -1295,6 +1295,12 @@ var GRADE = (function(){
     const toks = G.tokenize(text);
     const alpha = toks.filter(t => /[A-Za-z]/.test(t.raw));
     if (toks.length < 5 || alpha.length < 5) return { ok:false, code:'too_short', message:'有效英文不足 5 个词，无法评估。请粘贴完整作文（Task 1 至少 150 词，Task 2 至少 250 词）。' };
+    // 乱码不只表现为“不认识的词”：同一个词或同一小串词机械重复时，词典都能查到。
+    // 这类文本没有可评估的语法/内容信号，若不拦截会被“零错误”误判成 GRA 7 分、地道度 70+。
+    if (alpha.length >= 30) {
+      const distinct = new Set(alpha.map(t => low(t.raw))).size;
+      if (distinct / alpha.length < 0.09) return { ok:false, code:'degenerate', message:'这段文字的重复度过高（用词种类过少），疑似机械重复、乱码或并非正常英文，没法可靠批改。请粘贴一篇完整的英文作文后再试。' };
+    }
     let count = 0, unknown = 0; const samples = [];
     for (const t of alpha) {
       if (!/^[A-Za-z]+$/.test(t.raw) || t.raw.length < 3) continue;
